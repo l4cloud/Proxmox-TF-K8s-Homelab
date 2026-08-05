@@ -1,0 +1,46 @@
+# Terraform — provider binaries, never commit these
+.terraform/
+
+# State files — contain rendered configs and may hold secrets (API tokens, passwords)
+*.tfstate
+*.tfstate.backup
+*.tfstate.*
+.terraform.tfstate.lock.info
+
+# Crash/plan artifacts
+*.tfplan
+*.tfplan.json
+crash.log
+crash.*.log
+
+# Secrets / local variables — never commit real values
+*.tfvars
+*.tfvars.json
+!terraform.tfvars.example
+
+# Sensitive overrides — can inject secrets
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Terraform CLI config — may contain credentials
+.terraformrc
+terraform.rc
+
+# Provider/local credentials and keys
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+*.pkcs8
+*.enc
+id_ed25519
+id_rsa
+id_ecdsa
+.credentials
+.credentials.json

@@ -1,0 +1,86 @@
+#cloud-config
+# User/SSH setup moves here — PVE uses this file INSTEAD of its generated
+# user-data, so the old user_account block would have been ignored.
+hostname: "${hostname}"
+manage_etc_hosts: true
+user: ubuntu
+users:
+  - default
+disable_root: false
+ssh_authorized_keys:
+  - "${ssh_pubkey}"
+chpasswd:
+  expire: false
+write_files:
+  - path: /etc/modules-load.d/k8s.conf
+    content: |
+      overlay
+      br_netfilter
+  - path: /etc/sysctl.d/k8s.conf
+    content: |
+      net.bridge.bridge-nf-call-iptables  = 1
+      net.bridge.bridge-nf-call-ip6tables = 1
+      net.ipv4.ip_forward                 = 1
+  - path: /var/lib/cloud/scripts/per-instance/k8s-node-install.sh
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      set -euxo pipefail
+
+      export DEBIAN_FRONTEND=noninteractive
+
+      K8S_VERSION="${k8s_version}"
+      K8S_REPO="v${k8s_repo}"
+
+      # Disable swap for this boot and permanently (kubelet requires it off).
+      swapoff -a
+      sed -i '/ swap / s/^/#/' /etc/fstab
+
+      # Modules/sysctls are written by write_files above — apply them now.
+      modprobe overlay
+      modprobe br_netfilter
+      sysctl --system
+
+      # Container runtime: containerd (CRI) from the Docker apt repository.
+      install -m 0755 -d /etc/apt/keyrings
+      curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+      chmod a+r /etc/apt/keyrings/docker.asc
+      echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" > /etc/apt/sources.list.d/docker.list
+      apt-get update
+      # Pin containerd to 1.7.x: the repo default (2.x) no longer registers the CRI
+      # v1 API out of the box, so kubeadm preflight fails with
+      # "unknown service runtime.v1.RuntimeService".
+      apt-get install -y containerd.io=1.7.29-1~ubuntu.22.04~jammy
+
+      # Write the explicit CRI config — `containerd config default` produces a
+      # config that fails to load the CRI plugin ("unknown service
+      # runtime.v1.RuntimeService"). This is the k8s-docs deterministic config.
+      cat > /etc/containerd/config.toml <<'EOF'
+      version = 2
+      root = "/var/lib/containerd"
+      state = "/run/containerd"
+      [plugins."io.containerd.grpc.v1.cri"]
+        sandbox_image = "registry.k8s.io/pause:3.10"
+        [plugins."io.containerd.grpc.v1.cri".containerd]
+          discard_unpacked_layers = true
+        [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc]
+          runtime_type = "io.containerd.runc.v2"
+          [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc.options]
+            SystemdCgroup = true
+      EOF
+      # The containerd.io package auto-starts containerd during install, so
+      # `enable --now` would be a no-op on the already-running service and the
+      # config above would never be read. Restart to load it.
+      systemctl enable containerd
+      systemctl restart containerd
+
+      # Kubernetes node binaries from the official pkgs.k8s.io apt repository.
+      curl -fsSL "https://pkgs.k8s.io/core:/stable:/$K8S_REPO/deb/Release.key" | gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+      echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/$K8S_REPO/deb/ /" > /etc/apt/sources.list.d/kubernetes.list
+      apt-get update
+      apt-get install -y kubelet=$K8S_VERSION-1.1 kubeadm=$K8S_VERSION-1.1 kubectl=$K8S_VERSION-1.1
+      apt-mark hold kubelet kubeadm kubectl
+
+      # Enable kubelet now; it idles (CrashLoopBackOff) until the node joins a
+      # cluster via `kubeadm join` — expected state for a standalone node.
+      systemctl enable --now kubelet

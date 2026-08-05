@@ -1,0 +1,14 @@
+# Copy this file to terraform.tfvars and fill in real values.
+# terraform.tfvars is gitignored — never commit real secrets.
+
+# Create a Proxmox API token (Datacenter > Permissions > API Tokens)
+# with the "VM.Allocate, VM.Clone, VM.Config.Network, VM.Config.Options,
+# VM.Migrate, VM.PowerMgmt, VM.Audit" privileges on "/", or use PVEVMAdmin.
+api_token = "root@pam!terraform=REPLACE_WITH_REAL_TOKEN"
+
+# One VM is created for each IP in this list. The module appends the /24.
+node_ips = [
+  "192.168.50.134",
+  "192.168.50.135",
+  "192.168.50.136",
+]
